@@ -1,0 +1,21 @@
+{
+  "repos": [
+    {
+      "name": "my-app",
+      "path": "../my-app",
+      "dependsOn": []
+    },
+    {
+      "name": "my-lib",
+      "path": "../my-lib",
+      "dependsOn": []
+    }
+  ],
+  "defaults": {
+    "addStrategy": "tracked",
+    "commitMessage": null,
+    "skipClean": true,
+    "failFast": false,
+    "detachedHeadPolicy": "skip"
+  }
+}
