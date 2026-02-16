@@ -16,16 +16,18 @@ cd submarine
 npm install
 ```
 
-Link globally to use `submarine` command:
+**Option 1: Link globally**
 
 ```bash
+npm run build
 npm link
+submarine --help
 ```
 
-Or run directly without linking:
+**Option 2: Run directly with tsx**
 
 ```bash
-node src/index.js --help
+npx tsx src/cli.ts --help
 ```
 
 ## Quick Start
