@@ -7,7 +7,7 @@ export interface ExecutorOptions {
   onProgress?: (event: ProgressEvent) => void
 }
 
-export type ProgressEventType = 'start' | 'skip' | 'add' | 'commit' | 'success' | 'error'
+export type ProgressEventType = 'start' | 'skip' | 'add' | 'commit' | 'success' | 'sha-update' | 'error'
 
 export interface ProgressEvent {
   type: ProgressEventType
@@ -84,11 +84,26 @@ export async function executePlan(
         sha
       })
 
+      // Push success result BEFORE addPaths (which might fail)
       results.push({
         repoName: repo.name,
         sha,
         skipped: false
       })
+
+      // Stage updated SHA in parent repo
+      if (repo.isSubmodule && repo.parentRepoName && repo.submodulePath) {
+        const parentRepo = plan.repos.find(r => r.name === repo.parentRepoName)
+        if (parentRepo) {
+          options.onProgress?.({
+            type: 'sha-update',
+            repo,
+            index,
+            total,
+          })
+          await git.addPaths(parentRepo.path, [repo.submodulePath])
+        }
+      }
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err)
 

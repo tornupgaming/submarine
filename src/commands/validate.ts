@@ -19,6 +19,7 @@ export async function validateCommand(flags: Record<string, string | boolean>): 
     console.log(`     Fail fast: ${config.defaults.failFast}`)
     console.log(`     Skip clean: ${config.defaults.skipClean}`)
     console.log(`     Detached HEAD: ${config.defaults.detachedHeadPolicy}`)
+    console.log(`     Auto-detect submodules: ${config.defaults.autoDetectSubmodules}`)
 
     return 0
   } catch (err) {

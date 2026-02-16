@@ -2,7 +2,7 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { resolve } from 'path'
 import { access, constants } from 'fs/promises'
-import type { RepoStatus, BranchInfo, AddStrategy } from '../types.js'
+import type { RepoStatus, BranchInfo, AddStrategy, SubmoduleInfo } from '../types.js'
 import type { GitPort } from './port.js'
 
 const exec = promisify(execFile)
@@ -80,6 +80,33 @@ export class ExecGit implements GitPort {
     const { stdout } = await exec('git', ['rev-parse', '--short', 'HEAD'], { cwd })
 
     return stdout.trim()
+  }
+
+  async listSubmodules(repoPath: string): Promise<SubmoduleInfo[]> {
+    const cwd = resolve(repoPath)
+    try {
+      const { stdout } = await exec('git', ['submodule', 'status'], { cwd })
+      if (!stdout.trim()) return []
+
+      return stdout.trim().split('\n').map(line => {
+        const marker = line[0]     // ' ', '+', '-', 'U'
+        const rest = line.slice(1).trim()
+        const parts = rest.split(/\s+/)
+        return {
+          name: parts[1],
+          path: parts[1],
+          sha: parts[0],
+          dirty: marker === '+',
+        }
+      }).filter(s => s.sha && s.path)
+    } catch {
+      return []  // graceful degradation
+    }
+  }
+
+  async addPaths(repoPath: string, paths: string[]): Promise<void> {
+    const cwd = resolve(repoPath)
+    await exec('git', ['add', '--', ...paths], { cwd })
   }
 
   private async checkPath(path: string): Promise<boolean> {

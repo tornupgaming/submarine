@@ -16,6 +16,9 @@ export interface ResolvedConfig extends SubmarineConfig {
 export interface ResolvedRepo extends RepoConfig {
   name: string // guaranteed non-optional
   path: string // absolute path
+  _isSubmodule?: boolean
+  _parentRepoName?: string
+  _submodulePath?: string
 }
 
 export async function loadConfig(configPath?: string): Promise<SubmarineConfig> {

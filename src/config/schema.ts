@@ -18,6 +18,7 @@ export const DefaultsSchema = z.object({
   skipClean: z.boolean().default(true),
   failFast: z.boolean().default(false),
   detachedHeadPolicy: DetachedHeadPolicySchema.default("skip"),
+  autoDetectSubmodules: z.boolean().default(false),
 })
 
 export const SubmarineConfigSchema = z.object({

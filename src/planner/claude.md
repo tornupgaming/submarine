@@ -9,6 +9,7 @@ Orchestrates pre-commit analysis: git status scanning, topological sorting of de
 - `scanRepos(options)` - Scan repos for status/branch, apply skip logic
 - `topologicalSort(repos)` - Kahn's algorithm with cycle detection
 - `buildPlan(config, git, overrides)` - Full orchestration: filter, scan, sort, assemble
+- `discoverSubmodules(config, git)` - Auto-detect submodules and inject into config (internal)
 
 ## Constraints
 - Filters (--only/--exclude) applied BEFORE scanning

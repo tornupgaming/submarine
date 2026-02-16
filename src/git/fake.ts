@@ -1,4 +1,4 @@
-import type { RepoStatus, BranchInfo, AddStrategy } from '../types.js'
+import type { RepoStatus, BranchInfo, AddStrategy, SubmoduleInfo } from '../types.js'
 import type { GitPort } from './port.js'
 
 export class FakeGit implements GitPort {
@@ -6,6 +6,8 @@ export class FakeGit implements GitPort {
   private commits: Array<{ repoPath: string; message: string }> = []
   private adds: Array<{ repoPath: string; strategy: AddStrategy }> = []
   private failures: Set<string> = new Set()
+  private submodules: Map<string, SubmoduleInfo[]> = new Map()
+  private addedPaths: Array<{ repoPath: string; paths: string[] }> = []
 
   constructor(state: Map<string, { status: RepoStatus; branch: BranchInfo }> = new Map()) {
     this.state = state
@@ -54,5 +56,22 @@ export class FakeGit implements GitPort {
 
   setFailure(repoPath: string) {
     this.failures.add(repoPath)
+  }
+
+  async listSubmodules(repoPath: string): Promise<SubmoduleInfo[]> {
+    return this.submodules.get(repoPath) ?? []
+  }
+
+  async addPaths(repoPath: string, paths: string[]): Promise<void> {
+    if (this.failures.has(repoPath)) throw new Error(`FakeGit: simulated failure`)
+    this.addedPaths.push({ repoPath, paths })
+  }
+
+  setSubmodules(repoPath: string, subs: SubmoduleInfo[]) {
+    this.submodules.set(repoPath, subs)
+  }
+
+  getAddedPaths() {
+    return this.addedPaths
   }
 }

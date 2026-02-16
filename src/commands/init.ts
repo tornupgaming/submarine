@@ -21,6 +21,7 @@ const TEMPLATE = {
     skipClean: true,
     failFast: false,
     detachedHeadPolicy: 'skip',
+    autoDetectSubmodules: false,
   },
 }
 

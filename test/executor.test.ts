@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { executePlan, type ProgressEvent } from '../src/executor/executor.js'
-import type { ExecutionPlan, PlannedRepo, CommitResult, BranchInfo, RepoStatus } from '../src/types.js'
+import type { ExecutionPlan, PlannedRepo, CommitResult, BranchInfo, RepoStatus, SubmoduleInfo } from '../src/types.js'
 import type { GitPort, AddStrategy } from '../src/git/port.js'
 
 // Test fake
@@ -46,6 +46,18 @@ class FakeGit implements GitPort {
     }
     return this.commitShas.get(repoPath) || 'default-sha'
   }
+
+  async listSubmodules(repoPath: string): Promise<SubmoduleInfo[]> {
+    return []
+  }
+
+  async addPaths(repoPath: string, paths: string[]): Promise<void> {
+    this.calls.push({ method: 'addPaths', args: [repoPath, paths] })
+    const error = this.shouldFail.get(repoPath)
+    if (error) {
+      throw new Error(error)
+    }
+  }
 }
 
 function makePlannedRepo(
@@ -76,6 +88,142 @@ function makePlannedRepo(
 }
 
 describe('Executor', () => {
+  it('submodule commit → addPaths called on parent', async () => {
+    const git = new FakeGit()
+    git.commitShas.set('/repos/parent', 'parent-sha')
+    git.commitShas.set('/repos/parent/lib', 'lib-sha')
+
+    const plan: ExecutionPlan = {
+      repos: [
+        {
+          ...makePlannedRepo('parent/lib', 0),
+          isSubmodule: true,
+          parentRepoName: 'parent',
+          submodulePath: 'lib',
+        },
+        makePlannedRepo('parent', 1),
+      ],
+      message: 'test commit',
+      dryRun: false
+    }
+
+    await executePlan(plan, git, { failFast: false, verbose: false })
+
+    // Verify addPaths was called after submodule commit
+    const addPathsCalls = git.calls.filter(c => c.method === 'addPaths')
+    expect(addPathsCalls).toHaveLength(1)
+    expect(addPathsCalls[0].args[0]).toBe('/repos/parent')
+    expect(addPathsCalls[0].args[1]).toEqual(['lib'])
+  })
+
+  it('non-submodule → no addPaths', async () => {
+    const git = new FakeGit()
+    git.commitShas.set('/repos/repo-a', 'sha-a')
+
+    const plan: ExecutionPlan = {
+      repos: [makePlannedRepo('repo-a', 0)],
+      message: 'test commit',
+      dryRun: false
+    }
+
+    await executePlan(plan, git, { failFast: false, verbose: false })
+
+    const addPathsCalls = git.calls.filter(c => c.method === 'addPaths')
+    expect(addPathsCalls).toHaveLength(0)
+  })
+
+  it('sha-update event fires', async () => {
+    const git = new FakeGit()
+    git.commitShas.set('/repos/parent', 'parent-sha')
+    git.commitShas.set('/repos/parent/lib', 'lib-sha')
+
+    const plan: ExecutionPlan = {
+      repos: [
+        {
+          ...makePlannedRepo('parent/lib', 0),
+          isSubmodule: true,
+          parentRepoName: 'parent',
+          submodulePath: 'lib',
+        },
+        makePlannedRepo('parent', 1),
+      ],
+      message: 'test commit',
+      dryRun: false
+    }
+
+    const events: ProgressEvent[] = []
+    await executePlan(plan, git, {
+      failFast: false,
+      verbose: false,
+      onProgress: (e) => events.push(e)
+    })
+
+    const shaUpdateEvents = events.filter(e => e.type === 'sha-update')
+    expect(shaUpdateEvents).toHaveLength(1)
+    expect(shaUpdateEvents[0].repo.name).toBe('parent/lib')
+  })
+
+  it('addPaths failure → error result', async () => {
+    const git = new FakeGit()
+    git.commitShas.set('/repos/parent/lib', 'lib-sha')
+    git.shouldFail.set('/repos/parent', 'addPaths failed')
+
+    const plan: ExecutionPlan = {
+      repos: [
+        {
+          ...makePlannedRepo('parent/lib', 0),
+          isSubmodule: true,
+          parentRepoName: 'parent',
+          submodulePath: 'lib',
+        },
+        makePlannedRepo('parent', 1),
+      ],
+      message: 'test commit',
+      dryRun: false
+    }
+
+    const results = await executePlan(plan, git, { failFast: false, verbose: false })
+
+    // Submodule commits successfully, but addPaths fails
+    expect(results[0]).toEqual({ repoName: 'parent/lib', sha: 'lib-sha', skipped: false })
+    // Parent commit fails due to addPaths error
+    expect(results[1].error).toBe('addPaths failed')
+  })
+
+  it('multiple submodules → both stage SHA', async () => {
+    const git = new FakeGit()
+    git.commitShas.set('/repos/parent', 'parent-sha')
+    git.commitShas.set('/repos/parent/lib1', 'lib1-sha')
+    git.commitShas.set('/repos/parent/lib2', 'lib2-sha')
+
+    const plan: ExecutionPlan = {
+      repos: [
+        {
+          ...makePlannedRepo('parent/lib1', 0),
+          isSubmodule: true,
+          parentRepoName: 'parent',
+          submodulePath: 'lib1',
+        },
+        {
+          ...makePlannedRepo('parent/lib2', 1),
+          isSubmodule: true,
+          parentRepoName: 'parent',
+          submodulePath: 'lib2',
+        },
+        makePlannedRepo('parent', 2),
+      ],
+      message: 'test commit',
+      dryRun: false
+    }
+
+    await executePlan(plan, git, { failFast: false, verbose: false })
+
+    const addPathsCalls = git.calls.filter(c => c.method === 'addPaths')
+    expect(addPathsCalls).toHaveLength(2)
+    expect(addPathsCalls[0].args[1]).toEqual(['lib1'])
+    expect(addPathsCalls[1].args[1]).toEqual(['lib2'])
+  })
+
   it('executes repos in plan order', async () => {
     const git = new FakeGit()
     git.commitShas.set('/repos/repo-a', 'sha-a')

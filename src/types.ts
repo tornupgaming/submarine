@@ -18,6 +18,13 @@ export interface BranchInfo {
   sha: string
 }
 
+export interface SubmoduleInfo {
+  name: string
+  path: string
+  sha: string
+  dirty: boolean
+}
+
 export interface CommitResult {
   repoName: string
   sha: string | null
@@ -42,4 +49,7 @@ export interface PlannedRepo {
   willSkip: boolean
   skipReason?: string
   dependsOn: string[]
+  isSubmodule?: boolean
+  parentRepoName?: string
+  submodulePath?: string
 }

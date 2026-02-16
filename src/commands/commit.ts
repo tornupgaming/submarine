@@ -117,6 +117,9 @@ function printProgress(event: ProgressEvent, verbose: boolean): void {
     case 'commit':
       if (verbose) console.log(`${prefix} ${event.repo.name}: committing...`)
       break
+    case 'sha-update':
+      if (verbose) console.log(`${prefix} ${event.repo.name}: staging SHA in parent`)
+      break
     case 'success':
       console.log(`${prefix} ${event.repo.name}: committed ${event.sha}`)
       break

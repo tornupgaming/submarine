@@ -9,6 +9,8 @@ Provides git status, branch, add, commit operations via interface. Production im
 - `GitPort` interface
 - `ExecGit` - production implementation
 - `FakeGit` - test fake
+- `listSubmodules(repoPath): Promise<SubmoduleInfo[]>` - List git submodules via `git submodule status`
+- `addPaths(repoPath, paths): Promise<void>` - Stage specific paths with `git add --`
 
 ## Constraints
 - All operations use execFile (no shell injection)

@@ -49,6 +49,7 @@ async function writeConfig(dir: string, config: object): Promise<string> {
 
 describe('Integration', () => {
   let tempDirs: string[] = []
+  let gitConfigRestoreValue: string | null = null
 
   // Track all temp dirs for cleanup
   async function createTempDir(): Promise<string> {
@@ -57,13 +58,27 @@ describe('Integration', () => {
     return dir
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
     tempDirs = []
+    // Enable file:// protocol globally for submodule tests
+    try {
+      const { stdout } = await exec('git', ['config', '--global', 'protocol.file.allow'])
+      gitConfigRestoreValue = stdout.trim()
+    } catch {
+      gitConfigRestoreValue = null
+    }
+    await exec('git', ['config', '--global', 'protocol.file.allow', 'always'])
   })
 
   afterEach(async () => {
     for (const dir of tempDirs) {
       await rm(dir, { recursive: true, force: true })
+    }
+    // Restore git config
+    if (gitConfigRestoreValue !== null) {
+      await exec('git', ['config', '--global', 'protocol.file.allow', gitConfigRestoreValue])
+    } else {
+      await exec('git', ['config', '--global', '--unset', 'protocol.file.allow']).catch(() => {})
     }
   })
 
@@ -375,5 +390,186 @@ describe('Integration', () => {
 
     await expect(loadConfig(configPath)).rejects.toThrow(ConfigError)
     await expect(loadConfig(configPath)).rejects.toThrow(/validation failed/i)
+  })
+
+  // -------------------------------------------------------
+  // 9. End-to-end: parent + dirty submodule → both commit with SHA update
+  // -------------------------------------------------------
+  it('parent + dirty submodule → both commit with SHA update', async () => {
+    const parent = await createTempDir()
+    const submodule = await createTempDir()
+    const configDir = await createTempDir()
+
+    // Init parent and submodule repos
+    await initRepo(parent)
+    await initRepo(submodule)
+
+    // Add submodule to parent
+    await exec('git', ['submodule', 'add', submodule, 'lib'], { cwd: parent })
+    await exec('git', ['commit', '-m', 'add submodule'], { cwd: parent })
+
+    // Make submodule dirty
+    await writeFile(join(parent, 'lib', 'lib.txt'), 'submodule code')
+    await exec('git', ['add', 'lib.txt'], { cwd: join(parent, 'lib') })
+
+    // Make parent dirty (separate from submodule)
+    await writeFile(join(parent, 'parent.txt'), 'parent code')
+    await exec('git', ['add', 'parent.txt'], { cwd: parent })
+
+    const configPath = await writeConfig(configDir, {
+      repos: [{ name: 'parent', path: parent }],
+      defaults: {
+        addStrategy: 'staged',
+        autoDetectSubmodules: true,
+      },
+    })
+
+    const code = await commitCommand({
+      message: 'submodule integration test',
+      config: configPath,
+    })
+
+    expect(code).toBe(0)
+
+    // Both should have new commits
+    expect(await commitCount(parent)).toBeGreaterThanOrEqual(3) // init + add-submodule + our commit
+    expect(await commitCount(join(parent, 'lib'))).toBe(2) // submodule init + our commit
+
+    expect(await lastCommitMsg(parent)).toBe('submodule integration test')
+    expect(await lastCommitMsg(join(parent, 'lib'))).toBe('submodule integration test')
+  })
+
+  // -------------------------------------------------------
+  // 10. Clean submodule → skipped
+  // -------------------------------------------------------
+  it('clean submodule → skipped', async () => {
+    const parent = await createTempDir()
+    const submodule = await createTempDir()
+    const configDir = await createTempDir()
+
+    await initRepo(parent)
+    await initRepo(submodule)
+
+    await exec('git', ['submodule', 'add', submodule, 'lib'], { cwd: parent })
+    await exec('git', ['commit', '-m', 'add submodule'], { cwd: parent })
+
+    // Parent is dirty, submodule is clean
+    await writeFile(join(parent, 'parent.txt'), 'parent code')
+    await exec('git', ['add', 'parent.txt'], { cwd: parent })
+
+    const subCommitsBefore = await commitCount(join(parent, 'lib'))
+
+    const configPath = await writeConfig(configDir, {
+      repos: [{ name: 'parent', path: parent }],
+      defaults: {
+        addStrategy: 'staged',
+        autoDetectSubmodules: true,
+      },
+    })
+
+    const code = await commitCommand({
+      message: 'parent only test',
+      config: configPath,
+    })
+
+    expect(code).toBe(0)
+
+    // Parent committed
+    expect(await lastCommitMsg(parent)).toBe('parent only test')
+
+    // Submodule not committed (clean, skipped)
+    expect(await commitCount(join(parent, 'lib'))).toBe(subCommitsBefore)
+  })
+
+  // -------------------------------------------------------
+  // 11. Detached HEAD submodule → commits anyway
+  // -------------------------------------------------------
+  it('detached HEAD submodule → commits with commit policy', async () => {
+    const parent = await createTempDir()
+    const submodule = await createTempDir()
+    const configDir = await createTempDir()
+
+    await initRepo(parent)
+    await initRepo(submodule)
+
+    await exec('git', ['submodule', 'add', submodule, 'lib'], { cwd: parent })
+    await exec('git', ['commit', '-m', 'add submodule'], { cwd: parent })
+
+    // Detach submodule HEAD
+    const { stdout: sha } = await exec('git', ['rev-parse', 'HEAD'], { cwd: join(parent, 'lib') })
+    await exec('git', ['checkout', sha.trim()], { cwd: join(parent, 'lib') })
+
+    // Make submodule dirty
+    await writeFile(join(parent, 'lib', 'lib.txt'), 'detached code')
+    await exec('git', ['add', 'lib.txt'], { cwd: join(parent, 'lib') })
+
+    // Make parent dirty
+    await writeFile(join(parent, 'parent.txt'), 'parent code')
+    await exec('git', ['add', 'parent.txt'], { cwd: parent })
+
+    const configPath = await writeConfig(configDir, {
+      repos: [{ name: 'parent', path: parent }],
+      defaults: {
+        addStrategy: 'staged',
+        autoDetectSubmodules: true,
+        detachedHeadPolicy: 'commit', // Allow commits in detached HEAD
+      },
+    })
+
+    const code = await commitCommand({
+      message: 'detached submodule test',
+      config: configPath,
+    })
+
+    expect(code).toBe(0)
+
+    // Both committed despite detached HEAD
+    expect(await lastCommitMsg(parent)).toBe('detached submodule test')
+    expect(await lastCommitMsg(join(parent, 'lib'))).toBe('detached submodule test')
+  })
+
+  // -------------------------------------------------------
+  // 12. Flag off → submodule not discovered
+  // -------------------------------------------------------
+  it('flag off → submodule not discovered', async () => {
+    const parent = await createTempDir()
+    const submodule = await createTempDir()
+    const configDir = await createTempDir()
+
+    await initRepo(parent)
+    await initRepo(submodule)
+
+    await exec('git', ['submodule', 'add', submodule, 'lib'], { cwd: parent })
+    await exec('git', ['commit', '-m', 'add submodule'], { cwd: parent })
+
+    // Make both dirty
+    await writeFile(join(parent, 'lib', 'lib.txt'), 'submodule code')
+    await exec('git', ['add', 'lib.txt'], { cwd: join(parent, 'lib') })
+
+    await writeFile(join(parent, 'parent.txt'), 'parent code')
+    await exec('git', ['add', 'parent.txt'], { cwd: parent })
+
+    const subCommitsBefore = await commitCount(join(parent, 'lib'))
+
+    const configPath = await writeConfig(configDir, {
+      repos: [{ name: 'parent', path: parent }],
+      defaults: {
+        addStrategy: 'staged',
+        autoDetectSubmodules: false, // Disabled
+      },
+    })
+
+    const code = await commitCommand({
+      message: 'no auto-detect test',
+      config: configPath,
+    })
+
+    expect(code).toBe(0)
+
+    // Parent committed
+    expect(await lastCommitMsg(parent)).toBe('no auto-detect test')
+
+    // Submodule NOT discovered or committed
+    expect(await commitCount(join(parent, 'lib'))).toBe(subCommitsBefore)
   })
 })
