@@ -8,14 +8,24 @@ Submarine automates git commits across multiple repositories, respecting depende
 
 Requires Node.js 24+.
 
+Clone this repo and install dependencies:
+
 ```bash
-npm install -g submarine
+git clone <repo-url>
+cd submarine
+npm install
 ```
 
-Or as a dev dependency:
+Link globally to use `submarine` command:
 
 ```bash
-npm install --save-dev submarine
+npm link
+```
+
+Or run directly without linking:
+
+```bash
+node src/index.js --help
 ```
 
 ## Quick Start
