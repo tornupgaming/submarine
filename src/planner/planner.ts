@@ -27,6 +27,7 @@ export async function buildPlan(
 
   // Step 1.5: discover submodules
   const discovered = await discoverSubmodules(filtered, git)
+  linkSharedSubmoduleDependencies(discovered.repos)
 
   // Step 2: scan repos for status/branch/skip
   const scanned = await scanRepos({
@@ -58,14 +59,50 @@ export async function buildPlan(
       isSubmodule: repo._isSubmodule,
       parentRepoName: repo._parentRepoName,
       submodulePath: repo._submodulePath,
+      submoduleKey: repo._submoduleKey,
     }
   })
+
+  // Step 4.5: if a submodule dependency is skipped for a hard reason,
+  // skip dependents to avoid committing parents with unresolved submodule state.
+  propagateSubmoduleSkipBlockers(repos)
 
   // Step 5: return plan
   return {
     repos,
     message: overrides.message,
     dryRun: overrides.dryRun,
+  }
+}
+
+function propagateSubmoduleSkipBlockers(repos: PlannedRepo[]): void {
+  const byName = new Map(repos.map(r => [r.name, r]))
+  let changed = true
+
+  while (changed) {
+    changed = false
+
+    for (const repo of repos) {
+      if (repo.willSkip) continue
+
+      const blocker = repo.dependsOn
+        .map(depName => byName.get(depName))
+        .find((dep): dep is PlannedRepo =>
+          Boolean(
+            dep &&
+            dep.isSubmodule &&
+            dep.willSkip &&
+            dep.skipReason &&
+            dep.skipReason !== 'no changes'
+          ),
+        )
+
+      if (!blocker) continue
+
+      repo.willSkip = true
+      repo.skipReason = `blocked by ${blocker.name}: ${blocker.skipReason}`
+      changed = true
+    }
   }
 }
 
@@ -117,6 +154,7 @@ async function discoverSubmodules(
         _isSubmodule: true,
         _parentRepoName: repo.name,
         _submodulePath: sub.path,
+        _submoduleKey: sub.name,
       })
 
       // Mutate parent to depend on submodule
@@ -126,4 +164,33 @@ async function discoverSubmodules(
   }
 
   return { ...config, repos: [...config.repos, ...extraRepos] }
+}
+
+function linkSharedSubmoduleDependencies(repos: ResolvedRepo[]): void {
+  const submodules = repos.filter(r => r._isSubmodule && r._submoduleKey && r._parentRepoName)
+  const byKey = new Map<string, ResolvedRepo[]>()
+
+  for (const sub of submodules) {
+    const key = sub._submoduleKey!
+    const group = byKey.get(key) ?? []
+    group.push(sub)
+    byKey.set(key, group)
+  }
+
+  const byName = new Map(repos.map(r => [r.name, r]))
+
+  for (const group of byKey.values()) {
+    if (group.length < 2) continue
+
+    for (const sub of group) {
+      const parent = byName.get(sub._parentRepoName!)
+      if (!parent) continue
+
+      for (const sibling of group) {
+        if (sibling.name === sub.name) continue
+        if (parent.dependsOn.includes(sibling.name)) continue
+        parent.dependsOn = [...parent.dependsOn, sibling.name]
+      }
+    }
+  }
 }

@@ -8,6 +8,7 @@ export class FakeGit implements GitPort {
   private failures: Set<string> = new Set()
   private submodules: Map<string, SubmoduleInfo[]> = new Map()
   private addedPaths: Array<{ repoPath: string; paths: string[] }> = []
+  private syncedSubmodules: Array<{ repoPath: string; sourceRepoPath: string; sha: string }> = []
 
   constructor(state: Map<string, { status: RepoStatus; branch: BranchInfo }> = new Map()) {
     this.state = state
@@ -67,11 +68,20 @@ export class FakeGit implements GitPort {
     this.addedPaths.push({ repoPath, paths })
   }
 
+  async syncSubmoduleToSha(repoPath: string, sourceRepoPath: string, sha: string): Promise<void> {
+    if (this.failures.has(repoPath)) throw new Error(`FakeGit: simulated failure`)
+    this.syncedSubmodules.push({ repoPath, sourceRepoPath, sha })
+  }
+
   setSubmodules(repoPath: string, subs: SubmoduleInfo[]) {
     this.submodules.set(repoPath, subs)
   }
 
   getAddedPaths() {
     return this.addedPaths
+  }
+
+  getSyncedSubmodules() {
+    return this.syncedSubmodules
   }
 }

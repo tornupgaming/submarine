@@ -7,4 +7,5 @@ export interface GitPort {
   commit(repoPath: string, message: string): Promise<string>
   listSubmodules(repoPath: string): Promise<SubmoduleInfo[]>
   addPaths(repoPath: string, paths: string[]): Promise<void>
+  syncSubmoduleToSha(repoPath: string, sourceRepoPath: string, sha: string): Promise<void>
 }

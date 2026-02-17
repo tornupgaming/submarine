@@ -572,4 +572,175 @@ describe('Integration', () => {
     // Submodule NOT discovered or committed
     expect(await commitCount(join(parent, 'lib'))).toBe(subCommitsBefore)
   })
+
+  it('shared submodule: dirty in one parent updates sibling parent ref', async () => {
+    const repoB = await createTempDir()
+    const repoC = await createTempDir()
+    const subD = await createTempDir()
+    const configDir = await createTempDir()
+
+    await initRepo(repoB)
+    await initRepo(repoC)
+    await initRepo(subD)
+
+    await exec('git', ['submodule', 'add', subD, 'd'], { cwd: repoB })
+    await exec('git', ['commit', '-m', 'add d'], { cwd: repoB })
+
+    await exec('git', ['submodule', 'add', subD, 'd'], { cwd: repoC })
+    await exec('git', ['commit', '-m', 'add d'], { cwd: repoC })
+
+    // C's submodule D is dirty; B's submodule D is clean.
+    await writeFile(join(repoC, 'd', 'd.txt'), 'update from C')
+    await exec('git', ['add', 'd.txt'], { cwd: join(repoC, 'd') })
+
+    await writeFile(join(repoB, 'b.txt'), 'parent B change')
+    await exec('git', ['add', 'b.txt'], { cwd: repoB })
+
+    await writeFile(join(repoC, 'c.txt'), 'parent C change')
+    await exec('git', ['add', 'c.txt'], { cwd: repoC })
+
+    const configPath = await writeConfig(configDir, {
+      repos: [
+        { name: 'Repo B', path: repoB },
+        { name: 'Repo C', path: repoC },
+      ],
+      defaults: {
+        addStrategy: 'staged',
+        autoDetectSubmodules: true,
+      },
+    })
+
+    const code = await commitCommand({
+      message: 'shared submodule scenario',
+      config: configPath,
+    })
+
+    expect(code).toBe(0)
+
+    const { stdout: cSubSha } = await exec('git', ['rev-parse', 'HEAD'], { cwd: join(repoC, 'd') })
+    const { stdout: bGitlink } = await exec('git', ['rev-parse', 'HEAD:d'], { cwd: repoB })
+    const { stdout: cGitlink } = await exec('git', ['rev-parse', 'HEAD:d'], { cwd: repoC })
+
+    expect(bGitlink.trim()).toBe(cSubSha.trim())
+    expect(cGitlink.trim()).toBe(cSubSha.trim())
+
+    // Clean sibling submodule is synced to the new commit.
+    expect(await commitCount(join(repoB, 'd'))).toBe(2)
+    expect(await commitCount(join(repoC, 'd'))).toBe(2)
+  }, 15000)
+
+  it('multiple shared submodules: updates propagate across parents before parent commits', async () => {
+    const repoB = await createTempDir()
+    const repoC = await createTempDir()
+    const subD = await createTempDir()
+    const subE = await createTempDir()
+    const subF = await createTempDir()
+    const configDir = await createTempDir()
+
+    await initRepo(repoB)
+    await initRepo(repoC)
+    await initRepo(subD)
+    await initRepo(subE)
+    await initRepo(subF)
+
+    await exec('git', ['submodule', 'add', subD, 'd'], { cwd: repoB })
+    await exec('git', ['submodule', 'add', subE, 'e'], { cwd: repoB })
+    await exec('git', ['submodule', 'add', subF, 'f'], { cwd: repoB })
+    await exec('git', ['commit', '-m', 'add d/e/f'], { cwd: repoB })
+
+    await exec('git', ['submodule', 'add', subD, 'd'], { cwd: repoC })
+    await exec('git', ['submodule', 'add', subE, 'e'], { cwd: repoC })
+    await exec('git', ['commit', '-m', 'add d/e'], { cwd: repoC })
+
+    // Repo B: E + F dirty, D clean.
+    await writeFile(join(repoB, 'e', 'e.txt'), 'update from B/e')
+    await exec('git', ['add', 'e.txt'], { cwd: join(repoB, 'e') })
+    await writeFile(join(repoB, 'f', 'f.txt'), 'update from B/f')
+    await exec('git', ['add', 'f.txt'], { cwd: join(repoB, 'f') })
+    await writeFile(join(repoB, 'b.txt'), 'parent B change')
+    await exec('git', ['add', 'b.txt'], { cwd: repoB })
+
+    // Repo C: D dirty, E clean.
+    await writeFile(join(repoC, 'd', 'd.txt'), 'update from C/d')
+    await exec('git', ['add', 'd.txt'], { cwd: join(repoC, 'd') })
+    await writeFile(join(repoC, 'c.txt'), 'parent C change')
+    await exec('git', ['add', 'c.txt'], { cwd: repoC })
+
+    const configPath = await writeConfig(configDir, {
+      repos: [
+        { name: 'Repo B', path: repoB },
+        { name: 'Repo C', path: repoC },
+      ],
+      defaults: {
+        addStrategy: 'staged',
+        autoDetectSubmodules: true,
+      },
+    })
+
+    const code = await commitCommand({
+      message: 'multi submodule scenario',
+      config: configPath,
+    })
+
+    expect(code).toBe(0)
+
+    const { stdout: bESha } = await exec('git', ['rev-parse', 'HEAD'], { cwd: join(repoB, 'e') })
+    const { stdout: cDSha } = await exec('git', ['rev-parse', 'HEAD'], { cwd: join(repoC, 'd') })
+    const { stdout: bDGitlink } = await exec('git', ['rev-parse', 'HEAD:d'], { cwd: repoB })
+    const { stdout: cEGitlink } = await exec('git', ['rev-parse', 'HEAD:e'], { cwd: repoC })
+
+    expect(bDGitlink.trim()).toBe(cDSha.trim())
+    expect(cEGitlink.trim()).toBe(bESha.trim())
+
+    // Dirty submodules committed.
+    expect(await commitCount(join(repoB, 'e'))).toBe(2)
+    expect(await commitCount(join(repoB, 'f'))).toBe(2)
+    expect(await commitCount(join(repoC, 'd'))).toBe(2)
+    // Clean shared submodules also advance via sync.
+    expect(await commitCount(join(repoB, 'd'))).toBe(2)
+    expect(await commitCount(join(repoC, 'e'))).toBe(2)
+  }, 20000)
+
+  it('detached HEAD submodule + skip policy -> skips submodule and parent', async () => {
+    const parent = await createTempDir()
+    const submodule = await createTempDir()
+    const configDir = await createTempDir()
+
+    await initRepo(parent)
+    await initRepo(submodule)
+
+    await exec('git', ['submodule', 'add', submodule, 'lib'], { cwd: parent })
+    await exec('git', ['commit', '-m', 'add submodule'], { cwd: parent })
+
+    // Detach submodule HEAD and make it dirty
+    const { stdout: sha } = await exec('git', ['rev-parse', 'HEAD'], { cwd: join(parent, 'lib') })
+    await exec('git', ['checkout', sha.trim()], { cwd: join(parent, 'lib') })
+    await writeFile(join(parent, 'lib', 'lib.txt'), 'detached code')
+    await exec('git', ['add', 'lib.txt'], { cwd: join(parent, 'lib') })
+
+    // Parent is also dirty
+    await writeFile(join(parent, 'parent.txt'), 'parent code')
+    await exec('git', ['add', 'parent.txt'], { cwd: parent })
+
+    const parentCommitsBefore = await commitCount(parent)
+    const subCommitsBefore = await commitCount(join(parent, 'lib'))
+
+    const configPath = await writeConfig(configDir, {
+      repos: [{ name: 'parent', path: parent }],
+      defaults: {
+        addStrategy: 'staged',
+        autoDetectSubmodules: true,
+        detachedHeadPolicy: 'skip',
+      },
+    })
+
+    const code = await commitCommand({
+      message: 'detached submodule skip test',
+      config: configPath,
+    })
+
+    expect(code).toBe(0)
+    expect(await commitCount(parent)).toBe(parentCommitsBefore)
+    expect(await commitCount(join(parent, 'lib'))).toBe(subCommitsBefore)
+  })
 })

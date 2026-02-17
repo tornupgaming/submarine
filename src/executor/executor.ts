@@ -7,7 +7,7 @@ export interface ExecutorOptions {
   onProgress?: (event: ProgressEvent) => void
 }
 
-export type ProgressEventType = 'start' | 'skip' | 'add' | 'commit' | 'success' | 'sha-update' | 'error'
+export type ProgressEventType = 'start' | 'skip' | 'add' | 'commit' | 'success' | 'sha-update' | 'submodule-sync' | 'error'
 
 export interface ProgressEvent {
   type: ProgressEventType
@@ -25,6 +25,8 @@ export async function executePlan(
 ): Promise<CommitResult[]> {
   const results: CommitResult[] = []
   const total = plan.repos.length
+  const stagedParentRefs = new Set<string>()
+  const submodulesByKey = buildSubmoduleKeyIndex(plan.repos)
 
   for (let i = 0; i < plan.repos.length; i++) {
     const repo = plan.repos[i]
@@ -37,6 +39,12 @@ export async function executePlan(
       index,
       total
     })
+
+    // Submodule ref updates can make initially clean parents committable.
+    if (repo.willSkip && repo.skipReason === 'no changes' && stagedParentRefs.has(repo.name)) {
+      repo.willSkip = false
+      repo.skipReason = undefined
+    }
 
     // Skip if flagged
     if (repo.willSkip) {
@@ -102,6 +110,39 @@ export async function executePlan(
             total,
           })
           await git.addPaths(parentRepo.path, [repo.submodulePath])
+          stagedParentRefs.add(parentRepo.name)
+        }
+
+        // Sync same submodule in other parents, then stage their refs too.
+        const siblings = repo.submoduleKey ? (submodulesByKey.get(repo.submoduleKey) ?? []) : []
+        for (const sibling of siblings) {
+          if (sibling.name === repo.name) continue
+          if (!sibling.parentRepoName || !sibling.submodulePath) continue
+
+          // Hard-skip submodules are intentionally not modified.
+          if (sibling.willSkip && sibling.skipReason && sibling.skipReason !== 'no changes') continue
+
+          options.onProgress?.({
+            type: 'submodule-sync',
+            repo: sibling,
+            index,
+            total,
+            sha,
+          })
+
+          await git.syncSubmoduleToSha(sibling.path, repo.path, sha)
+
+          const siblingParent = plan.repos.find(r => r.name === sibling.parentRepoName)
+          if (!siblingParent) continue
+
+          options.onProgress?.({
+            type: 'sha-update',
+            repo: sibling,
+            index,
+            total,
+          })
+          await git.addPaths(siblingParent.path, [sibling.submodulePath])
+          stagedParentRefs.add(siblingParent.name)
         }
       }
     } catch (err) {
@@ -129,4 +170,17 @@ export async function executePlan(
   }
 
   return results
+}
+
+function buildSubmoduleKeyIndex(repos: PlannedRepo[]): Map<string, PlannedRepo[]> {
+  const byKey = new Map<string, PlannedRepo[]>()
+
+  for (const repo of repos) {
+    if (!repo.isSubmodule || !repo.submoduleKey) continue
+    const group = byKey.get(repo.submoduleKey) ?? []
+    group.push(repo)
+    byKey.set(repo.submoduleKey, group)
+  }
+
+  return byKey
 }

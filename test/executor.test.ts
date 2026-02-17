@@ -58,6 +58,14 @@ class FakeGit implements GitPort {
       throw new Error(error)
     }
   }
+
+  async syncSubmoduleToSha(repoPath: string, sourceRepoPath: string, sha: string): Promise<void> {
+    this.calls.push({ method: 'syncSubmoduleToSha', args: [repoPath, sourceRepoPath, sha] })
+    const error = this.shouldFail.get(repoPath)
+    if (error) {
+      throw new Error(error)
+    }
+  }
 }
 
 function makePlannedRepo(

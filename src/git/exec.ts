@@ -109,6 +109,13 @@ export class ExecGit implements GitPort {
     await exec('git', ['add', '--', ...paths], { cwd })
   }
 
+  async syncSubmoduleToSha(repoPath: string, sourceRepoPath: string, sha: string): Promise<void> {
+    const cwd = resolve(repoPath)
+    const source = resolve(sourceRepoPath)
+    await exec('git', ['fetch', source], { cwd })
+    await exec('git', ['checkout', '--detach', sha], { cwd })
+  }
+
   private async checkPath(path: string): Promise<boolean> {
     try {
       await access(path, constants.F_OK)

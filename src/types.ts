@@ -52,4 +52,5 @@ export interface PlannedRepo {
   isSubmodule?: boolean
   parentRepoName?: string
   submodulePath?: string
+  submoduleKey?: string
 }

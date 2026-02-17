@@ -19,6 +19,7 @@ export interface ResolvedRepo extends RepoConfig {
   _isSubmodule?: boolean
   _parentRepoName?: string
   _submodulePath?: string
+  _submoduleKey?: string
 }
 
 export async function loadConfig(configPath?: string): Promise<SubmarineConfig> {

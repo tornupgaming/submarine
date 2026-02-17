@@ -120,6 +120,9 @@ function printProgress(event: ProgressEvent, verbose: boolean): void {
     case 'sha-update':
       if (verbose) console.log(`${prefix} ${event.repo.name}: staging SHA in parent`)
       break
+    case 'submodule-sync':
+      if (verbose) console.log(`${prefix} ${event.repo.name}: syncing submodule to ${event.sha}`)
+      break
     case 'success':
       console.log(`${prefix} ${event.repo.name}: committed ${event.sha}`)
       break

@@ -70,17 +70,14 @@ export async function scanRepos(options: ScanOptions): Promise<ScannedRepo[]> {
 
     // Step 4: detached HEAD check
     if (branch.detached) {
-      // Auto-detected submodules bypass detached HEAD policy
-      const effectivePolicy = repo._isSubmodule ? 'commit' : detachedHeadPolicy
-
-      if (effectivePolicy === 'skip') {
+      if (detachedHeadPolicy === 'skip') {
         results.push({
           config: repo, status, branch,
           willSkip: true, skipReason: 'detached HEAD',
         })
         continue
       }
-      if (effectivePolicy === 'error') {
+      if (detachedHeadPolicy === 'error') {
         throw new Error(`Detached HEAD in ${repo.name} (${repo.path})`)
       }
       // policy === 'commit': fall through
